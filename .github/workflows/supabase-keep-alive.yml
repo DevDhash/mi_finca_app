@@ -1,0 +1,41 @@
+name: Supabase keep-alive
+
+'on':
+  schedule:
+    - cron: '17 14 * * 1,4' # Lunes y jueves a las 09:17 en Lima
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Comprobar lectura de Supabase sin recuperar filas
+        shell: bash
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ "${SUPABASE_URL%/}" != 'https://fgzaddfcbiriocpbwreb.supabase.co' ||
+                ! "$SUPABASE_ANON_KEY" =~ ^sb_publishable_[A-Za-z0-9_-]+$ ]]; then
+            echo 'Configuración de Supabase inválida.'
+            exit 1
+          fi
+
+          # PostgREST aplica LIMIT 0 en PostgreSQL. No solicitar conteos.
+          for attempt in 1 2 3; do
+            if result=$(curl -q --silent --fail --connect-timeout 5 --max-time 15 \
+              --max-filesize 64 --header "apikey: $SUPABASE_ANON_KEY" \
+              --write-out '%{http_code}' \
+              "${SUPABASE_URL%/}/rest/v1/farms?select=id&limit=0" 2>/dev/null) &&
+              [[ "$result" == '[]200' ]]; then
+              echo 'Lectura correcta sin filas.'
+              exit 0
+            fi
+            if (( attempt < 3 )); then sleep 5; fi
+          done
+          echo 'Falló la comprobación de Supabase.'
+          exit 1
